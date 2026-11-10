@@ -26,6 +26,16 @@ The service page sends a fresh request from probe-1 through HAProxy for each che
 
 ## Before recording
 
+On Windows, [the PowerShell launcher](../scripts/start-recording-demo.ps1) can open the three pages and run the two demo modes from a menu. Use PowerShell 7.3 or later with OpenSSH, the VPN connected, the presentation page and console already set up, and ports 8085, 8086 and 3000 free. From your local repository checkout, replace the example target, monitor address and file paths with your own:
+
+```powershell
+.\scripts\start-recording-demo.ps1 -SshTarget ubuntu@bastion.example.org `
+    -IdentityFile C:\private\lab-key -KnownHostsFile C:\private\lab-known-hosts `
+    -MonitorHost monitor.lab.example.org -Actor 'Your Name'
+```
+
+Keep the SSH files and the existing operator token outside the repository. Option 1 runs the reviewed demo, option 2 runs the automatic demo, and option 3 closes the tunnels. Start the recorder separately. You can also follow the manual steps below.
+
 1. Keep the service-check page and healer Overview side by side. Keep Grafana in another tab. Leave automatic checks enabled on the service page.
 2. On the management host, open the checkout in a terminal: `cd ~/projects/platform-tuning-engine`.
 3. Confirm requests pass, the namespace range is 32, and active connections are zero. Do not run another load experiment at the same time.
