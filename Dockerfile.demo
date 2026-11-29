@@ -1,0 +1,17 @@
+# One-command live demo: real HAProxy + replicas + traffic + healer + dashboard.
+#   docker build -f Dockerfile.demo -t haproxy-healer-demo .
+#   docker run --rm -p 127.0.0.1:8090:8090 haproxy-healer-demo   -> http://localhost:8090
+# Ubuntu 24.04 ships HAProxy 2.8, the version the demo was exercised with.
+FROM ubuntu:24.04
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends haproxy python3 \
+ && rm -rf /var/lib/apt/lists/*
+ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY src /app/src
+RUN useradd --uid 10001 --create-home demo && install -d -o demo /data
+USER demo
+EXPOSE 8090
+# Inside the container the dashboard listens beyond loopback so the published
+# port works; publish it only on your own machine as shown above.
+CMD ["python3", "-m", "platform_healer.demo", "--host", "0.0.0.0", "--memory", "/data/knowledge.db"]

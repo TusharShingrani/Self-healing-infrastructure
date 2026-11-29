@@ -1,7 +1,14 @@
 # Scope
 
-This repository concerns a VM-hosted HAProxy namespace resource constraint, managed by a Kubernetes-hosted MAPE-K controller and agent,
-not banking business logic, nginx application repair or arbitrary AI commands.
+This repository concerns closed-loop healing of an HAProxy load balancer: the multi-fault engine in
+`src/platform_healer/healing`, its self-contained local demo lab in `src/platform_healer/demo`, and the
+VM-hosted HAProxy namespace resource constraint managed by a Kubernetes-hosted MAPE-K controller and agent.
+It is not banking business logic, nginx application repair or arbitrary AI commands.
+
+Healing playbooks are reviewed code with computed, bounded parameters; never add free-form or model-generated
+repairs. Local demo results are local demo evidence, not EduCloud gateway evidence. New playbooks are not
+qualified on the EduCloud gateway until they run behind the signed-intent broker and are separately evaluated.
+Read docs/healer.md before changing the engine.
 
 Read README.md, docs/architecture.md and docs/security.md before changing effects.
 Keep telemetry freshness, identity, approval, expected-value checks, signed bounded

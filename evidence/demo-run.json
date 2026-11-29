@@ -1,0 +1,142 @@
+[
+  {
+    "scenario": "crash",
+    "title": "Replica crash",
+    "expected": "replica_down",
+    "diagnosed": [
+      "replica_down"
+    ],
+    "detected_s": 2.0,
+    "recovered_s": 6.0,
+    "actions": [
+      [
+        "restart_replica",
+        "verified"
+      ]
+    ],
+    "escalated": false,
+    "temporary_change_reverted": false,
+    "worst_success": 0.969,
+    "passed": true
+  },
+  {
+    "scenario": "errors",
+    "title": "Error storm",
+    "expected": "error_storm",
+    "diagnosed": [
+      "error_storm"
+    ],
+    "detected_s": 2.9,
+    "recovered_s": 7.9,
+    "actions": [
+      [
+        "restart_replica",
+        "verified"
+      ]
+    ],
+    "escalated": false,
+    "temporary_change_reverted": false,
+    "worst_success": 0.783,
+    "passed": true
+  },
+  {
+    "scenario": "bad_deploy",
+    "title": "Bad deploy (escalation)",
+    "expected": "error_storm",
+    "diagnosed": [
+      "error_storm"
+    ],
+    "detected_s": 2.9,
+    "recovered_s": 13.9,
+    "actions": [
+      [
+        "restart_replica",
+        "rolled_back"
+      ],
+      [
+        "replace_replica",
+        "verified"
+      ]
+    ],
+    "escalated": false,
+    "temporary_change_reverted": false,
+    "worst_success": 0.764,
+    "passed": true
+  },
+  {
+    "scenario": "slow",
+    "title": "Slow replica",
+    "expected": "slow_replica",
+    "diagnosed": [
+      "slow_replica"
+    ],
+    "detected_s": 2.3,
+    "recovered_s": 6.3,
+    "actions": [
+      [
+        "drain_replica",
+        "verified"
+      ]
+    ],
+    "escalated": false,
+    "temporary_change_reverted": true,
+    "worst_success": 1.0,
+    "passed": true
+  },
+  {
+    "scenario": "surge",
+    "title": "Traffic surge",
+    "expected": "capacity_saturation",
+    "diagnosed": [
+      "capacity_saturation"
+    ],
+    "detected_s": 2.3,
+    "recovered_s": 7.3,
+    "actions": [
+      [
+        "scale_out",
+        "verified"
+      ]
+    ],
+    "escalated": false,
+    "temporary_change_reverted": true,
+    "worst_success": 1.0,
+    "passed": true
+  },
+  {
+    "scenario": "port_leak",
+    "title": "Source-port exhaustion",
+    "expected": "source_port_exhaustion",
+    "diagnosed": [
+      "source_port_exhaustion"
+    ],
+    "detected_s": 3.3,
+    "recovered_s": 7.3,
+    "actions": [
+      [
+        "extend_port_pool",
+        "verified"
+      ]
+    ],
+    "escalated": false,
+    "temporary_change_reverted": true,
+    "worst_success": 1.0,
+    "passed": true
+  },
+  {
+    "scenario": "dependency",
+    "title": "Shared dependency outage (no blind repair)",
+    "expected": "shared_dependency_failure",
+    "diagnosed": [
+      "error_storm",
+      "shared_dependency_failure"
+    ],
+    "detected_s": 6.2,
+    "recovered_s": null,
+    "actions": [],
+    "escalated": true,
+    "temporary_change_reverted": false,
+    "worst_success": 0.145,
+    "passed": true
+  }
+]

@@ -25,3 +25,27 @@ jobs:
           Path('/tmp/platform-ui.js').write_text(page.split('<script>')[1].split('</script>')[0])
           PY
           node --check /tmp/platform-ui.js
+      - name: Validate demo dashboard JavaScript
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          module=ast.parse(Path('src/platform_healer/demo/page.py').read_text(encoding='utf-8'))
+          page=next(node.value.value for node in module.body if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='PAGE' for target in node.targets))
+          Path('/tmp/demo-ui.js').write_text(page.split('<script>')[1].split('</script>')[0])
+          PY
+          node --check /tmp/demo-ui.js
+  live-demo:
+    # Real HAProxy, real replica processes and real HTTP traffic on the runner.
+    # Local demo evidence only; not EduCloud gateway evidence.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq haproxy
+      - run: PYTHONPATH=src python3 -m platform_healer.demo --scenario all --report demo-report
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-report
+          path: demo-report.*
