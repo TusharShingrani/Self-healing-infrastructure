@@ -7,7 +7,7 @@
       "replica_down"
     ],
     "detected_s": 2.0,
-    "recovered_s": 6.0,
+    "recovered_s": 7.0,
     "actions": [
       [
         "restart_replica",
@@ -16,7 +16,7 @@
     ],
     "escalated": false,
     "temporary_change_reverted": false,
-    "worst_success": 0.969,
+    "worst_success": 0.963,
     "passed": true
   },
   {
@@ -36,7 +36,7 @@
     ],
     "escalated": false,
     "temporary_change_reverted": false,
-    "worst_success": 0.783,
+    "worst_success": 0.782,
     "passed": true
   },
   {
@@ -60,7 +60,7 @@
     ],
     "escalated": false,
     "temporary_change_reverted": false,
-    "worst_success": 0.764,
+    "worst_success": 0.731,
     "passed": true
   },
   {
@@ -110,8 +110,8 @@
     "diagnosed": [
       "source_port_exhaustion"
     ],
-    "detected_s": 3.3,
-    "recovered_s": 7.3,
+    "detected_s": 3.2,
+    "recovered_s": 7.2,
     "actions": [
       [
         "extend_port_pool",
@@ -128,7 +128,6 @@
     "title": "Shared dependency outage (no blind repair)",
     "expected": "shared_dependency_failure",
     "diagnosed": [
-      "error_storm",
       "shared_dependency_failure"
     ],
     "detected_s": 6.2,
@@ -136,7 +135,7 @@
     "actions": [],
     "escalated": true,
     "temporary_change_reverted": false,
-    "worst_success": 0.145,
+    "worst_success": 0.15,
     "passed": true
   }
 ]
