@@ -5,6 +5,7 @@ from pathlib import Path
 from .leases import Broker
 from .plugins.linux import Ports,Descriptors
 from .plugins.gateway import Gateway
+from .plugins.gateway_backends import GatewayBackends
 from .model import canonical
 
 class UnixServer(HTTPServer):
@@ -20,7 +21,7 @@ def main():
         metadata=os.lstat(filename)
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid!=0 or metadata.st_mode&0o077:
             raise ValueError('Policy and signing key must be root-owned private regular files')
-    policy=json.loads(Path(a.policy).read_text());factories={'ports':Ports,'descriptors':Descriptors,'gateway_ports':Gateway};plugins={}
+    policy=json.loads(Path(a.policy).read_text());factories={'ports':Ports,'descriptors':Descriptors,'gateway_ports':Gateway,'gateway_backends':GatewayBackends};plugins={}
     for spec in policy['targets']:
         if spec['kind'] not in factories:raise ValueError('Unsupported mutation plugin')
         plugins[spec['id']]=factories[spec['kind']](spec)

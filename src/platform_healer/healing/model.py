@@ -66,6 +66,8 @@ class Observation:
     max_replicas: int
     rate_limit: int = 0       # 0 = no session-rate limit
     error: str = ''
+    elastic: bool = True      # False: a fixed set of backend slots (no new replicas)
+    spares: tuple = ()        # idle slots that a fixed layout can promote
 
     @property
     def fresh(self) -> bool:

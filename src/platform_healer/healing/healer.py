@@ -36,7 +36,7 @@ OPEN_STATES = ('confirming', 'planning', 'queued', 'awaiting_approval', 'observi
 class Healer:
     def __init__(self, observe, actuator, memory=None, thresholds=None, mode='auto', clock=time.time,
                  confirm_ticks=2, clear_ticks=4, release_ticks=5, budget=8, budget_window_s=300.0,
-                 cooldown_s=4.0, drain_timeout_s=30.0, fail_fast_ticks=4):
+                 cooldown_s=4.0, drain_timeout_s=30.0, fail_fast_ticks=4, ladders=None, deadline_extra_s=0.0):
         if mode not in MODES:
             raise ValueError('Unknown mode')
         self.observe_fn = observe
@@ -53,6 +53,8 @@ class Healer:
         self.cooldown_s = cooldown_s
         self.drain_timeout_s = drain_timeout_s
         self.fail_fast_ticks = fail_fast_ticks
+        self.ladders = ladders if ladders is not None else LADDERS
+        self.deadline_extra_s = deadline_extra_s
         self.lock = threading.RLock()
         self.history = collections.deque(maxlen=40)
         self.series = collections.deque(maxlen=300)
@@ -203,7 +205,7 @@ class Healer:
     def _plan(self, inc, obs):
         from .model import Finding
         finding = Finding(**inc['finding'])
-        ladder = LADDERS.get(finding.fault, [])
+        ladder = self.ladders.get(finding.fault, [])
         ordered = sorted(ladder, key=lambda n: (self.memory.unreliable(finding.fault, n), ladder.index(n)))
         ctx = {'thresholds': self.t, 'memory': self.memory}
         options, choice = [], None
@@ -288,7 +290,7 @@ class Healer:
             return
         inc['state'] = 'verifying'
         self._event(inc, 'verify', f'Waiting for the fault to clear and users to be back within SLO '
-                                   f'(deadline {pb.deadline_s:.0f} s)')
+                                   f'(deadline {pb.deadline_s + self.deadline_extra_s:.0f} s)')
 
     def _verify(self, inc, obs, findings):
         from .model import Finding
@@ -311,7 +313,8 @@ class Healer:
             recovery = self.clock() - inc['opened']
             self.memory.record(finding.fault, pb.name, True, recovery)
             c = obs.client
-            self._event(inc, 'verify', f'Verified: fault gone and users at {c.success_rate:.1%} success, '
+            how = 'fault gone' if pb.clears_fault else 'users routed around the fault'
+            self._event(inc, 'verify', f'Verified: {how} and users at {c.success_rate:.1%} success, '
                                        f'p95 {c.p95_ms:.0f} ms, {recovery:.1f} s after detection')
             self._event(inc, 'knowledge', f'Recorded success of {pb.name} for {finding.fault}')
             inc['outcome'] = f'Recovered by {pb.name} in {recovery:.1f} s'
@@ -323,8 +326,10 @@ class Healer:
             return
         # The same fault re-confirmed after the repair settled: it did not work.
         # Fail early rather than leave users exposed until the deadline.
-        failed_fast = attempt.persisting >= self.fail_fast_ticks and elapsed >= pb.settle_s + self.t.window_s
-        if elapsed <= pb.deadline_s and not failed_fast:
+        failed_fast = (pb.clears_fault and attempt.persisting >= self.fail_fast_ticks
+                       and elapsed >= pb.settle_s + self.t.window_s)
+        deadline = pb.deadline_s + self.deadline_extra_s
+        if elapsed <= deadline and not failed_fast:
             return
         self.memory.record(finding.fault, pb.name, False)
         attempt.finished = self.clock()
@@ -348,7 +353,7 @@ class Healer:
             except Exception as exc:
                 attempt.outcome, attempt.detail = 'failed', f'Rollback failed: {exc}'[:200]
             reason = ('the fault was still present after the repair settled' if failed_fast
-                      else f'it was not verified within {pb.deadline_s:.0f} s')
+                      else f'it was not verified within {deadline:.0f} s')
             self._event(inc, 'rollback', f'{pb.name} failed: {reason}. {attempt.detail}')
         self._event(inc, 'knowledge', f'Recorded failure of {pb.name} for {finding.fault}')
         inc['tried'][pb.name] = 'not verified'
@@ -427,5 +432,5 @@ class Healer:
                 'knowledge': self.memory.table(),
                 'budget': {'used': len(self.executions), 'limit': self.budget, 'window_s': self.budget_window_s},
                 'slo': {'p95_ms': self.t.slo_p95_ms, 'success': self.t.slo_success},
-                'ladders': LADDERS,
+                'ladders': self.ladders,
             }

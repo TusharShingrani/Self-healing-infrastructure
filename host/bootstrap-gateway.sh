@@ -2,6 +2,21 @@
 # Explicit administrator bootstrap on the owned lab canary only.
 set -euo pipefail
 [ "$(id -u)" = 0 ] && [ "$(hostname)" = k8s-worker-2 ]
+# Layout: "single" (original one-responder gateway, 32-port baseline) or "multi"
+# (backend replicas r1-r3 plus idle spare r4, 16-port baseline). An explicit flag
+# is remembered so the boot-time rerun recreates the same layout.
+LAYOUT_FILE=/etc/platform-healer/gateway-layout
+LAYOUT=single
+[ -f "$LAYOUT_FILE" ] && LAYOUT=$(cat "$LAYOUT_FILE")
+for arg in "$@"; do
+    case "$arg" in
+        --multi-backend) LAYOUT=multi ;;
+        --single-backend) LAYOUT=single ;;
+        --boot) ;;
+        *) echo "Unknown argument $arg"; exit 1 ;;
+    esac
+done
+case "$LAYOUT" in single) BASE='40000 40031' ;; multi) BASE='40000 40015' ;; *) echo 'Invalid layout'; exit 1 ;; esac
 bash /opt/platform-healer/host/install-broker.sh
 [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ] || { echo 'Existing platform forwarding capability required'; exit 1; }
 if ! command -v haproxy >/dev/null; then
@@ -12,6 +27,8 @@ fi
 install -d -m 700 /etc/platform-healer /var/lib/platform-healer
 install -d -m 755 /run/platform-healer /etc/platform-gateway
 install -d -m 770 -o haproxy -g haproxy /run/platform-healer/gateway
+install -d -m 755 -o root -g root /run/platform-healer/gateway-faults
+echo "$LAYOUT" > "$LAYOUT_FILE"
 getent group platform-healer >/dev/null || groupadd --gid 64532 platform-healer
 if [ ! -f /etc/platform-healer/node.key ]; then (umask 077; head -c 32 /dev/urandom > /etc/platform-healer/node.key); fi
 if ! ip netns list | awk '{print $1}' | grep -qx platform-healer-gateway; then
@@ -21,9 +38,23 @@ if ! ip netns list | awk '{print $1}' | grep -qx platform-healer-gateway; then
     ip link set ph-gw-peer netns platform-healer-gateway
     ip addr add 10.203.0.1/30 dev ph-gw-host
     ip -n platform-healer-gateway addr add 10.203.0.2/30 dev ph-gw-peer
-    ip netns exec platform-healer-gateway sysctl -qw net.ipv4.ip_local_port_range='40000 40031'
+    ip netns exec platform-healer-gateway sysctl -qw net.ipv4.ip_local_port_range="$BASE"
 fi
-[ "$(ip netns exec platform-healer-gateway sysctl -n net.ipv4.ip_local_port_range | xargs)" = '40000 40031' ] || { echo 'Drain load and reconcile the existing lease to baseline before provisioning gateway identity'; exit 1; }
+CURRENT=$(ip netns exec platform-healer-gateway sysctl -n net.ipv4.ip_local_port_range | xargs)
+if [ "$CURRENT" != "$BASE" ]; then
+    # Switching layouts moves between the two reviewed baselines only, and only
+    # when no connection is open in the namespace (no lease can be in use).
+    case "$CURRENT" in '40000 40031'|'40000 40015') ;; *) echo 'Drain load and reconcile the existing lease to baseline before provisioning gateway identity'; exit 1 ;; esac
+    # Observer checks are short-lived; wait briefly for a quiet moment.
+    quiet=no
+    for _ in $(seq 20); do
+        if [ "$(ip netns exec platform-healer-gateway ss -Htn state established | wc -l)" = 0 ]; then quiet=yes; break; fi
+        sleep 0.5
+    done
+    [ "$quiet" = yes ] || { echo 'Drain gateway connections before changing layout'; exit 1; }
+    ip netns exec platform-healer-gateway sysctl -qw net.ipv4.ip_local_port_range="$BASE"
+fi
+[ "$(ip netns exec platform-healer-gateway sysctl -n net.ipv4.ip_local_port_range | xargs)" = "$BASE" ] || { echo 'Drain load and reconcile the existing lease to baseline before provisioning gateway identity'; exit 1; }
 [ "$(ip -n platform-healer-gateway -j addr show ph-gw-peer | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["addr_info"][0]["local"])')" = 10.203.0.2 ]
 ip link set ph-gw-host up
 ip -n platform-healer-gateway link set ph-gw-peer up
@@ -38,11 +69,12 @@ for direction in in out; do
     if [ "$direction" = in ]; then flag=-i; else flag=-o; fi
     iptables -C FORWARD "$flag" ph-gw-host -j PLATFORM-GATEWAY 2>/dev/null || iptables -I FORWARD 1 "$flag" ph-gw-host -j PLATFORM-GATEWAY
 done
-cat > /etc/platform-gateway/gateway.cfg <<'EOF'
+if [ "$LAYOUT" = multi ]; then STATS_LEVEL=admin; else STATS_LEVEL=user; fi
+cat > /etc/platform-gateway/gateway.cfg <<EOF
 global
     maxconn 128
     nbthread 1
-    stats socket /run/platform-healer/gateway/haproxy.sock mode 600 level user
+    stats socket /run/platform-healer/gateway/haproxy.sock mode 600 level $STATS_LEVEL
 defaults
     mode http
     timeout connect 500ms
@@ -57,11 +89,28 @@ frontend gateway
     default_backend upstream
 backend upstream
     http-reuse never
-    server responder 127.0.0.1:19080 maxconn 100
 EOF
+if [ "$LAYOUT" = multi ]; then
+    # Three replicas on distinct loopback addresses plus an idle spare. Health
+    # checks are shallow liveness checks; error storms are the healer's job.
+    cat >> /etc/platform-gateway/gateway.cfg <<'EOF'
+    option httpchk GET /health
+    server r1 127.0.0.1:19080 maxconn 40 check inter 1s fall 2 rise 2
+    server r2 127.0.0.2:19080 maxconn 40 check inter 1s fall 2 rise 2
+    server r3 127.0.0.3:19080 maxconn 40 check inter 1s fall 2 rise 2
+    server r4 127.0.0.4:19080 maxconn 40 check inter 1s fall 2 rise 2 disabled
+EOF
+else
+    echo '    server responder 127.0.0.1:19080 maxconn 100' >> /etc/platform-gateway/gateway.cfg
+fi
 haproxy -c -f /etc/platform-gateway/gateway.cfg
-for kind in upstream proxy; do
-    if [ "$kind" = upstream ]; then name=platform-gateway-upstream; command='/usr/bin/python3 -m platform_healer.gateway_upstream'; else name=platform-gateway; command='/usr/sbin/haproxy -db -f /etc/platform-gateway/gateway.cfg'; fi
+for kind in upstream replica proxy; do
+    restart=on-failure
+    if [ "$kind" = upstream ]; then name=platform-gateway-upstream; command='/usr/bin/python3 -m platform_healer.gateway_upstream'
+    elif [ "$kind" = replica ]; then
+        # Replicas are not restarted by systemd: recovering them is the healer's job.
+        name=platform-gateway-upstream@; command='/usr/bin/python3 -m platform_healer.gateway_upstream --instance %i'; restart=no
+    else name=platform-gateway; command='/usr/sbin/haproxy -db -f /etc/platform-gateway/gateway.cfg'; fi
     cat > "/etc/systemd/system/$name.service" <<EOF
 [Unit]
 Description=Owned HAProxy gateway $kind
@@ -73,7 +122,7 @@ Group=haproxy
 NetworkNamespacePath=/run/netns/platform-healer-gateway
 Environment=PYTHONPATH=/opt/platform-healer/src
 ExecStart=$command
-Restart=on-failure
+Restart=$restart
 RestartSec=2
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -87,9 +136,23 @@ LimitNOFILE=4096
 EOF
 done
 systemctl daemon-reload
-systemctl start platform-gateway-upstream platform-gateway
+if [ "$LAYOUT" = multi ]; then
+    systemctl stop platform-gateway-upstream 2>/dev/null || true
+    systemctl start platform-gateway-upstream@1 platform-gateway-upstream@2 platform-gateway-upstream@3
+    systemctl stop platform-gateway-upstream@4 2>/dev/null || true
+else
+    systemctl stop platform-gateway-upstream@1 platform-gateway-upstream@2 platform-gateway-upstream@3 platform-gateway-upstream@4 2>/dev/null || true
+    systemctl start platform-gateway-upstream
+fi
+# A changed configuration takes effect only through this deliberate restart,
+# which also re-pins the gateway identity below. Runtime repairs never restart it.
+if systemctl is-active -q platform-gateway && ! cmp -s /etc/platform-gateway/gateway.cfg /run/platform-healer/gateway-active.cfg; then
+    systemctl restart platform-gateway
+fi
+systemctl start platform-gateway
+cp /etc/platform-gateway/gateway.cfg /run/platform-healer/gateway-active.cfg
 sleep 1
-python3 - <<'PY'
+BASE="$BASE" LAYOUT="$LAYOUT" python3 - <<'PY'
 import hashlib,json,os,pwd,subprocess
 from pathlib import Path
 pid=int(subprocess.check_output(['systemctl','show','platform-gateway','-p','MainPID','--value']))
@@ -100,11 +163,16 @@ registry.write_text(json.dumps({'pid':pid,'start_time':start}))
 os.chown(registry,0,0);registry.chmod(0o600)
 spec={'id':'gateway-ports','kind':'gateway_ports','namespace':'platform-healer-gateway',
  'namespace_inode':os.stat('/run/netns/platform-healer-gateway').st_ino,'uid':pwd.getpwnam('haproxy').pw_uid,
- 'baseline':[40000,40031],'expanded':[40000,40255], 'minimum_memory_bytes':268435456,
+ 'baseline':[40000,int(os.environ['BASE'].split()[1])],'expanded':[40000,40255], 'minimum_memory_bytes':268435456,
  'minimum_memory_ratio':.15,'cooldown_seconds':5,
  'executable_sha256':hashlib.sha256(Path('/usr/sbin/haproxy').read_bytes()).hexdigest(),
  'config_sha256':hashlib.sha256(Path('/etc/platform-gateway/gateway.cfg').read_bytes()).hexdigest()}
-policy=Path('/etc/platform-healer/policy.json');policy.write_text(json.dumps({'targets':[spec]}));policy.chmod(0o600)
+targets=[spec]
+if os.environ['LAYOUT']=='multi':
+    targets.append({'id':'gateway-backends','kind':'gateway_backends','namespace':spec['namespace'],
+     'namespace_inode':spec['namespace_inode'],'uid':spec['uid'],'replicas':['r1','r2','r3','r4'],
+     'executable_sha256':spec['executable_sha256'],'config_sha256':spec['config_sha256']})
+policy=Path('/etc/platform-healer/policy.json');policy.write_text(json.dumps({'targets':targets}));policy.chmod(0o600)
 PY
 systemctl restart platform-healer-broker
 cat > /etc/systemd/system/platform-gateway-bootstrap.service <<'EOF'

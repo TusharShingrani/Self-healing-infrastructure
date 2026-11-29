@@ -41,9 +41,11 @@ src/platform_healer/*.py       EduCloud gateway deployment: controller, agent, s
 
 Run the tests with `python -m unittest discover -s tests -v`. The healer tests use a fake environment; they are not live evidence. The live demo's headless run (`--scenario all`) exercises real HAProxy, and its report is local demo evidence only.
 
-## EduCloud gateway deployment (qualified lab scope)
+## EduCloud gateway deployment
 
-The original research deployment heals one fault class, outgoing source-port exhaustion, on a real HAProxy gateway VM. It uses a Kubernetes-hosted controller, mTLS, HMAC-signed bounded intents and a root broker with a durable journal. That is the security-hardened path and its measured study; the new engine's other playbooks are **not** yet qualified there (see [docs/healer.md](docs/healer.md#relation-to-the-educloud-gateway)).
+**Multi-fault healing on EduCloud:** `python3 scripts/deploy_lab.py --multi-fault` puts three backend replicas and an idle spare behind the real HAProxy on k8s-worker-2. It also runs this healer as the Kubernetes controller. The controller acts only through HMAC-signed intents that the root broker re-checks and journals; HAProxy itself is never restarted. It passed all six scenarios in a single-machine rehearsal with the real broker and HAProxy ([evidence](evidence/educloud-rehearsal.md)). It has **not yet been run on the EduCloud VMs**. Deploy, test and revert steps: [docs/educloud-multi-fault.md](docs/educloud-multi-fault.md).
+
+**Original qualified scope:** the research deployment below heals one fault class, outgoing source-port exhaustion, using a Kubernetes-hosted controller, mTLS, HMAC-signed bounded intents and a root broker with a durable journal. That is the measured study. Without `--multi-fault`, deployment produces exactly that layout.
 
 The motivating scenario is a bank's gateway during a retail traffic peak. The lab uses fictional, nonce-checked HTTP transactions; it processes no payments or customer data.
 

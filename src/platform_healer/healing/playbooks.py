@@ -47,6 +47,7 @@ class Playbook:
     temporary = False          # holds a lease and is reverted later
     suppresses_refire = False  # the fault stays visible while mitigated
     keep_on_partial = False    # keep a partially effective change and escalate
+    clears_fault = True        # False: the repair routes around a fault that persists
     deadline_s = 20.0
     settle_s = 2.0
 
@@ -123,6 +124,11 @@ class ReplaceReplica(Playbook):
     def check(self, finding, obs, ctx):
         if not slots_of(obs, finding.subject):
             return False, 'Replica is no longer in the backend'
+        if not obs.elastic:
+            spares = [r for r in obs.spares if r != finding.subject]
+            if not spares:
+                return False, 'No idle spare backend is available'
+            return True, f'Idle spare {spares[0]} is started and put in rotation before {finding.subject} is retired'
         return True, 'Fresh replica is started before the old one is removed'
 
     def plan(self, finding, obs, ctx):
@@ -152,6 +158,7 @@ class DrainReplica(Playbook):
     risk = 'low'
     temporary = True
     suppresses_refire = True
+    clears_fault = False       # the replica stays slow; users are routed around it
 
     def check(self, finding, obs, ctx):
         others = serving_replicas(obs, exclude={finding.subject})
@@ -307,7 +314,31 @@ class ExtendPortPool(Playbook):
         return not remaining
 
 
-PLAYBOOKS = {p.name: p for p in (RestartReplica(), ReplaceReplica(), DrainReplica(), ScaleOut(), ExtendPortPool())}
+class ExpandNamespacePortRange(Playbook):
+    """The EduCloud gateway's qualified repair, sent as a signed intent to the root broker."""
+    name = 'expand_namespace_port_range'
+    title = "Expand the gateway namespace's outgoing port range through the root broker"
+    risk = 'medium'
+    deadline_s = 25.0
+
+    def check(self, finding, obs, ctx):
+        unhealthy = [r for r in ExtendPortPool.targets(finding) if not (probe_of(obs, r) and probe_of(obs, r).ok)]
+        if unhealthy:
+            return False, f'{", ".join(unhealthy)} does not answer directly; more ports cannot help'
+        return True, ('Replicas answer directly. The root broker re-checks identity, upstream health, memory '
+                      'headroom and reserved ports before it applies anything')
+
+    def plan(self, finding, obs, ctx):
+        return {}, (f'{finding.evidence["ports_used"]} of {finding.evidence["ports_total"]} outgoing ports are held '
+                    'and HAProxy cannot reach healthy replicas. Expanding the namespace range needs no restart; the '
+                    'broker restores the baseline itself when its lease ends and connections drain.')
+
+    def execute(self, actuator, finding, params, obs):
+        return {'operation': actuator.expand_port_range()}
+
+
+PLAYBOOKS = {p.name: p for p in (RestartReplica(), ReplaceReplica(), DrainReplica(), ScaleOut(), ExtendPortPool(),
+                                 ExpandNamespacePortRange())}
 
 LADDERS = {
     'replica_down': ['restart_replica', 'replace_replica'],

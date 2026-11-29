@@ -16,7 +16,9 @@ def read_ports(port):
     bounds=[int(v) for v in Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split()]
     reserved=Path('/proc/sys/net/ipv4/ip_local_reserved_ports').read_text().strip();used=set();active=0;wait=0
     for name in ('tcp','tcp6'):
-        for line in Path('/proc/net/'+name).read_text().splitlines()[1:]:
+        table=Path('/proc/net/'+name)
+        if name=='tcp6' and not table.exists():continue  # IPv6 disabled: no IPv6 sockets to count
+        for line in table.read_text().splitlines()[1:]:
             fields=line.split();local=int(fields[1].split(':')[1],16);remote=int(fields[2].split(':')[1],16)
             if remote!=port:continue
             if bounds[0]<=local<=bounds[1]:used.add(local)

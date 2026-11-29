@@ -89,7 +89,8 @@ class Gateway:
         metrics.update(backend_connect_errors=int(backend['econ']),gateway_5xx=int(backend['hrsp_5xx']),gateway_sessions=int(backend['scur']))
         memory={line.split(':')[0]:int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith(('MemTotal:','MemAvailable:'))}
         metrics.update(memory_available_bytes=memory['MemAvailable'],memory_available_ratio=memory['MemAvailable']/memory['MemTotal'])
-        metrics['upstream_healthy']=transaction(ROOT/'upstream.sock')
+        sockets=sorted(ROOT.glob('upstream*.sock'))
+        metrics['upstream_healthy']=any(transaction(path) for path in sockets)
         metrics['gateway_transaction_ok']=transaction(ROOT/'frontend.sock')
         metrics['allocation_probe_errno']=self.helper('allocate')['errno'] if metrics['used_ports']/metrics['range_size']>=.8 else 0
         metrics['reserved_conflict']=reserved_overlap(metrics['reserved'],self.spec['expanded'])

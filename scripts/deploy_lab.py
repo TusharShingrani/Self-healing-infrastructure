@@ -30,6 +30,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default=str(ROOT/'config/educloud.json'))
     parser.add_argument('--bootstrap-gateway',action='store_true',help='Install the owned HAProxy namespace and independent observer')
+    parser.add_argument('--multi-fault',action='store_true',help='Multi-backend gateway layout and the multi-fault healer controller (implies --bootstrap-gateway)')
     args=parser.parse_args();config=json.loads(Path(args.config).read_text());admin=Admin(config)
     from pki import ensure_pki,provision_hosts
     pki=ensure_pki();provision_hosts(admin,pki)
@@ -44,16 +45,17 @@ def main():
     for name in ('k8s-worker-1','k8s-worker-2','probe-1'):
         admin.run(name,'umask 077; cat > /home/ubuntu/platform-source.tgz',source)
         admin.run(name,'sudo install -d -m 755 /opt/platform-healer && sudo tar xzf /home/ubuntu/platform-source.tgz -C /opt/platform-healer && sudo chown -R root:root /opt/platform-healer')
-    if args.bootstrap_gateway:
-        admin.run('k8s-worker-2','sudo bash /opt/platform-healer/host/bootstrap-gateway.sh',timeout=180)
-        admin.run('probe-1','sudo bash /opt/platform-healer/host/bootstrap-observer.sh')
+    if args.bootstrap_gateway or args.multi_fault:
+        layout=' --multi-backend' if args.multi_fault else ' --single-backend'
+        admin.run('k8s-worker-2','sudo bash /opt/platform-healer/host/bootstrap-gateway.sh'+layout,timeout=180)
+        admin.run('probe-1','sudo bash /opt/platform-healer/host/bootstrap-observer.sh'+(' --multi-backend' if args.multi_fault else ''))
     admin.run('probe-1','sudo systemctl restart platform-gateway-observer')
     admin.run('k8s-worker-2','sudo systemctl restart platform-healer-broker')
     admin.run('k8s-worker-1','cd /opt/platform-healer && sudo docker build --build-arg BASE='+config['base_image']+' -t '+image+' . >/home/ubuntu/platform-build.log 2>&1 && sudo docker save '+image+' -o /home/ubuntu/platform-image.tar && sudo chmod 644 /home/ubuntu/platform-image.tar')
     image_bytes=admin.run('k8s-worker-1','cat /home/ubuntu/platform-image.tar')
     admin.run('k8s-worker-2','cat > /home/ubuntu/platform-image.tar',image_bytes)
     for name in ('k8s-worker-1','k8s-worker-2'):admin.run(name,'sudo k3s ctr images import /home/ubuntu/platform-image.tar')
-    manifest=json.loads(admin.run('k8s-worker-1','python3 /opt/platform-healer/manifests/render.py '+image))
+    manifest=json.loads(admin.run('k8s-worker-1','python3 /opt/platform-healer/manifests/render.py '+image+(' --multi-fault' if args.multi_fault else '')))
     def apply(items):
         admin.run('k8s-control','sudo k3s kubectl apply -f -',json.dumps({'apiVersion':'v1','kind':'List','items':items}).encode())
     apply([x for x in manifest['items'] if x['kind']=='Namespace'])

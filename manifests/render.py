@@ -2,7 +2,7 @@
 import json,sys
 
 
-def objects(image,regression=False):
+def objects(image,regression=False,multi_fault=False):
     agent_ns='platform-healer-system';controller_ns='platform-healer'
     result=[]
     for namespace,level in ((agent_ns,'privileged'),(controller_ns,'restricted')):
@@ -26,7 +26,8 @@ def objects(image,regression=False):
         'containers':[container],'volumes':[{'name':'broker','hostPath':{'path':'/run/platform-healer','type':'Directory'}},{'name':'tls','secret':{'secretName':'agent-tls','defaultMode':0o440}}]}}}})
     result.append({'apiVersion':'v1','kind':'PersistentVolumeClaim','metadata':{'name':'knowledge','namespace':controller_ns},'spec':{
         'accessModes':['ReadWriteOnce'],'resources':{'requests':{'storage':'1Gi'}}}})
-    controller=dict(container,name='controller',command=['python','-m','platform_healer.controller'],ports=[{'containerPort':8085}],
+    controller_module='platform_healer.edu_healer' if multi_fault else 'platform_healer.controller'
+    controller=dict(container,name='controller',command=['python','-m',controller_module],ports=[{'containerPort':8085}],
         volumeMounts=[{'name':'config','mountPath':'/etc/platform-healer','readOnly':True},
                       {'name':'keys','mountPath':'/run/keys','readOnly':True},{'name':'state','mountPath':'/state'}],
         readinessProbe={'httpGet':{'path':'/healthz','port':8085},'periodSeconds':5},
@@ -65,7 +66,13 @@ def objects(image,regression=False):
     for target in targets:target.update(url='https://platform-agent.platform-healer-system.svc:9119',key_file='/run/keys/node.key',tls_directory='/run/keys',node='k8s-worker-2')
     config={'database':'/state/knowledge.db','token_file':'/run/keys/operator.token','allow_plaintext_lab':False,'operator_http_over_ssh':True,
             'allowed_origins':['http://127.0.0.1:8085','http://localhost:8085'],'targets':targets}
+    if multi_fault:
+        # The multi-fault healer drives the multi-backend gateway layout only.
+        for target in targets:target['baseline']=[40000,40015]
+        config['multi_fault']={'agent':{'url':'https://platform-agent.platform-healer-system.svc:9119','key_file':'/run/keys/node.key','tls_directory':'/run/keys'},
+            'backends_target':'gateway-backends','ports_target':'gateway-ports','baseline':[40000,40015],'expanded':[40000,40255],
+            'lease':30,'mode':'assist','database':'/state/healer.db'}
     result.append({'apiVersion':'v1','kind':'ConfigMap','metadata':{'name':'controller-settings','namespace':controller_ns},'data':{'controller.json':json.dumps(config)}})
     return result
 
-if __name__=='__main__':print(json.dumps({'apiVersion':'v1','kind':'List','items':objects(sys.argv[1],regression='--regression-fixtures' in sys.argv)},indent=2))
+if __name__=='__main__':print(json.dumps({'apiVersion':'v1','kind':'List','items':objects(sys.argv[1],regression='--regression-fixtures' in sys.argv,multi_fault='--multi-fault' in sys.argv)},indent=2))

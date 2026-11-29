@@ -94,8 +94,11 @@ A drained replica that does not recover within 30 s is moved up its ladder (rest
 
 ## Relation to the EduCloud gateway
 
-The EduCloud deployment still runs the original single-target engine (`engine.py`, `broker.py`), with its signed intents, root policy, durable journal and compare-and-set leases. Its namespace port-range expansion is the same fault class as `source_port_exhaustion`. The new engine's other playbooks have **not** been qualified on that deployment. Bringing them there needs:
-- broker plugins that implement the `Actuator` methods behind the existing signed-intent, admission and journal checks;
-- a separate qualification run per playbook.
+The same engine drives the real EduCloud gateway through `platform_healer.edu_healer`. Deploy it with `scripts/deploy_lab.py --multi-fault`; [the handoff](educloud-multi-fault.md) has the deploy, check and test steps.
 
-Automatic I/O-priority repair remains unsupported.
+There, the observer and actuator never touch HAProxy directly:
+- **Observe:** through the node agent (mTLS) from the root broker's `gateway-backends` sample. This combines HAProxy `show stat`, direct unix-socket probes of each replica, the namespace port pool, and probe-1's independent 10-second user window.
+- **Act:** only by HMAC-signed, compare-and-set intents that the root broker re-validates and journals. Backend repairs are one-shot `state` / `restart` / `replace` operations on the fixed slots r1–r4 (r4 is an idle spare, so "replace" means promoting it). Source-port exhaustion uses the existing qualified `gateway-ports` lease, and the broker restores that baseline itself.
+- **Ladders:** restart → replace for crashes and error storms; drain → restart → replace for slowness; the namespace port lease for port exhaustion. Saturation escalates, because the fixed layout cannot add capacity.
+
+**Status:** offline tests pass, and a single-machine rehearsal passes all six scenarios with the real broker, plugins and HAProxy ([evidence](../evidence/educloud-rehearsal.md)). The new playbooks are **not yet qualified on the EduCloud VMs**: that needs the live run described in the handoff. Automatic I/O-priority repair remains unsupported.

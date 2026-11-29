@@ -9,6 +9,27 @@
 - Upstream failure, low absolute/relative available memory, reserved-port overlap, stale/missing independent observations, changed identity or excessive connections refuse tuning. No arbitrary AI-generated commands.
 - Operator mode changes, approvals, promotion and suspension are durable named decisions. Observe mode blocks effects even for a previously approved incident. Failed verification suspends reuse.
 
+## Multi-backend layout (opt-in, `--multi-fault`)
+
+This layout adds a second root-broker target, `gateway-backends`, with three one-shot journalled operations on the owned replica slots r1–r4:
+- `state`: ready / drain / maint through the HAProxy runtime socket, which is raised to `level admin`. It remains root/haproxy-only, mode 600;
+- `restart`: systemctl on `platform-gateway-upstream@N`;
+- `replace`: start the idle spare, put it in rotation, retire the old replica.
+
+Root-side rules apply whatever the controller sends:
+- signature, freshness and identity checks, as for the port lease;
+- a compare-and-set on the current slot states;
+- fresh independent probe-1 evidence;
+- never take the last serving replica out of rotation;
+- restart only a replica already in maintenance;
+- promote only an idle spare;
+- no parameters beyond the fixed schema;
+- at most 30 operations per 5 minutes.
+
+Refusals are journalled. Interrupted operations are marked `interrupted` and never "rolled back" blindly. HAProxy, its configuration, the namespace and the host remain outside these operations.
+
+The controller is `platform_healer.edu_healer`. Its privileges match the original controller's: non-root, no Kubernetes token, mTLS to the agent, signing key only. Lab fault injection (`platform_healer.gateway_chaos`) is an administrator tool that runs as root on worker-2. It can only write a fixed catalogue of fault files for r1–r4 or kill those replica units, and the console cannot reach it.
+
 ## Privileged computing base
 
 The native broker remains root and uses CAP_SYS_ADMIN, CAP_NET_ADMIN, CAP_SYS_PTRACE, CAP_CHOWN and CAP_DAC_OVERRIDE. SYS_ADMIN enters the positively identified namespace; SYS_PTRACE permits inspecting the different-UID HAProxy process identity through /proc. No ptrace execution endpoint is exposed. SYS_RESOURCE and SYS_NICE are removed from the gateway profile. These are substantial privileges, not an enterprise-safe universal installation. The kernel, node root, broker source/policy/key and controller signing authority remain trusted.

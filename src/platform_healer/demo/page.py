@@ -53,7 +53,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 @media (max-width:980px){.grid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}}
 </style></head><body><div class="wrap">
 <header>
-  <div><h1>HAProxy self-healing <span class="sub">live demo &middot; real HAProxy, real replicas, real traffic</span></h1>
+  <div><h1>HAProxy self-healing <span class="sub" id="env">live demo &middot; real HAProxy, real replicas, real traffic</span></h1>
   <div class="sub">Monitor &rarr; Analyse &rarr; Plan &rarr; Execute &rarr; Verify &rarr; Learn. Inject a fault and watch the loop close.</div></div>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <span id="status" class="pill mut"><span class="dot"></span>connecting</span>
@@ -82,11 +82,12 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
   <section class="panel"><h2>Reasoning log</h2><div class="log" id="log"></div></section>
 </main>
 <aside>
-  <section class="panel"><h2>Guided tour</h2>
+  <section class="panel" id="env-note" hidden><h2>Fault injection</h2><p class="sub" id="env-text" style="margin:0"></p></section>
+  <section class="panel" id="tour-panel"><h2>Guided tour</h2>
     <p class="sub" style="margin-top:0">Runs every scenario in order: inject, heal, verify, revert, then the next one.</p>
     <button class="primary" id="tour">Run the guided tour</button> <span id="tour-status" class="sub"></span>
     <div id="results"></div></section>
-  <section class="panel"><h2>Chaos: inject a fault</h2><div class="chaos" id="chaos"></div>
+  <section class="panel" id="chaos-panel"><h2>Chaos: inject a fault</h2><div class="chaos" id="chaos"></div>
     <div style="margin-top:8px"><button id="clear">Clear all injected faults</button></div>
     <div class="story" id="story"></div></section>
   <section class="panel"><h2>What it has learned</h2><div id="knowledge"></div></section>
@@ -95,6 +96,10 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 </aside>
 </div></div>
 <div class="toast" id="toast"></div>
+<div id="login" style="position:fixed;inset:0;background:rgba(5,8,12,.85);display:none;place-items:center">
+<form class="panel" style="width:min(360px,92vw)" onsubmit="signIn(event)"><h2>Sign in</h2>
+<p class="sub">Paste the private operator token.</p><input id="token" type="password" autocomplete="off" style="width:100%;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px">
+<div style="margin-top:10px"><button class="primary">Sign in</button></div></form></div>
 <script>
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -162,6 +167,8 @@ function drawChart(){
  line(p=>yp(p.p95),'#a371f7',1.5);line(p=>ys(p.success),'#3fb950',2.2)}
 function render(){
  const s=state,o=s.observation,c=o?o.client:null;
+ const local=Object.keys(s.faults||{}).length>0;$('chaos-panel').hidden=!local;$('tour-panel').hidden=!local;
+ if(s.environment){$('env').textContent=s.environment.name;$('env-note').hidden=false;$('env-text').textContent=s.environment.note}
  document.querySelectorAll('#modes button').forEach(b=>b.classList.toggle('on',b.dataset.mode===s.mode));
  const needs=s.incidents.some(i=>i.state==='awaiting_approval'||i.state==='escalated'),healing=s.incidents.some(i=>i.state!=='mitigated');
  const st=$('status');st.className='pill '+(needs?'bad':healing?'warn':s.leases.length?'info':'ok');
@@ -179,11 +186,13 @@ function render(){
  $('ladders').innerHTML=Object.entries(s.ladders).map(([f,l])=>`<div><b style="color:var(--text)">${esc(FAULT_NAMES[f]||f)}</b>: ${l.map(esc).join(' &rarr; ')} &rarr; escalate</div>`).join('')+'<div style="margin-top:4px"><b style="color:var(--text)">Shared dependency / unexplained</b>: no automatic repair; escalate with evidence</div>';
  const sc=s.scenario;$('tour').disabled=sc.status!=='idle'||!!sc.name&&sc.status!=='idle';$('tour-status').textContent=sc.status!=='idle'?`${sc.name}: ${sc.status}`:'';
  $('results').innerHTML=sc.results.length?`<table style="margin-top:8px"><tr><th>Scenario</th><th>Repairs</th><th>Recovered</th><th></th></tr>${sc.results.map(r=>`<tr><td>${esc(r.title)}</td><td>${esc(r.actions.map(a=>a[0]+' ('+a[1]+')').join(', ')||(r.escalated?'escalated':'-'))}</td><td>${r.recovered_s==null?'-':r.recovered_s+' s'}</td><td class="${r.passed?'ok':'bad'}">${r.passed?'pass':'fail'}</td></tr>`).join('')}</table>`:'';
- if(!$('chaos').childElementCount){stories=Object.fromEntries(s.scenarios.map(x=>[x.fault,x.story]));
+ if(local&&!$('chaos').childElementCount){stories=Object.fromEntries(s.scenarios.map(x=>[x.fault,x.story]));
   $('chaos').innerHTML=Object.entries(s.faults).map(([k,v])=>`<button data-fault="${esc(k)}">${esc(v)}<small>${esc(k)}</small></button>`).join('');
   $('chaos').querySelectorAll('button').forEach(b=>{b.onclick=()=>post('/api/fault',{kind:b.dataset.fault});b.onmouseenter=()=>$('story').textContent=stories[b.dataset.fault]||''})}
  drawChart()}
-async function poll(){try{const r=await fetch('/api/state');state=await r.json();render()}catch(e){const st=$('status');st.className='pill bad';st.innerHTML='<span class="dot"></span>disconnected'}setTimeout(poll,1000)}
+async function signIn(e){e.preventDefault();const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:$('token').value})});
+ if(r.ok){$('login').style.display='none';$('token').value=''}else toast('Invalid token',true)}
+async function poll(){try{const r=await fetch('/api/state');if(r.status===401){$('login').style.display='grid';setTimeout(poll,1500);return}state=await r.json();render()}catch(e){const st=$('status');st.className='pill bad';st.innerHTML='<span class="dot"></span>disconnected'}setTimeout(poll,1000)}
 document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>post('/api/mode',{mode:b.dataset.mode}));
 $('clear').onclick=()=>post('/api/clear');$('tour').onclick=()=>post('/api/tour');window.onresize=()=>state&&drawChart();poll();
 </script></body></html>'''

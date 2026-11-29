@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 [ "$(id -u)" = 0 ] && [ "$(hostname)" = probe-1 ]
+# --multi-backend adds one steady user (at most ten checks per second) so the
+# healer can measure per-backend error rates; the one-per-second check is unchanged.
+USERS=0
+for arg in "$@"; do
+    case "$arg" in --multi-backend) USERS=1 ;; *) echo "Unknown argument $arg"; exit 1 ;; esac
+done
 install -d -m 755 /usr/local/libexec
 cat > /usr/local/libexec/platform-gateway-route <<'EOF'
 #!/bin/bash
@@ -21,7 +27,7 @@ Type=oneshot
 ExecStart=/usr/local/libexec/platform-gateway-route
 RemainAfterExit=yes
 EOF
-cat > /etc/systemd/system/platform-gateway-observer.service <<'EOF'
+cat > /etc/systemd/system/platform-gateway-observer.service <<EOF
 [Unit]
 Description=Independent nonce-checked HTTP client for the owned gateway
 Requires=platform-gateway-route.service
@@ -30,7 +36,7 @@ After=platform-gateway-route.service
 Type=simple
 User=ubuntu
 Environment=PYTHONPATH=/opt/platform-healer/src
-ExecStart=/usr/bin/python3 -m platform_healer.gateway_observer
+ExecStart=/usr/bin/python3 -m platform_healer.gateway_observer --users $USERS
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
@@ -44,4 +50,5 @@ CPUQuota=15%
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now platform-gateway-observer
+systemctl enable platform-gateway-observer
+systemctl restart platform-gateway-observer
